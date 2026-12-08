@@ -799,8 +799,10 @@ class AIVideoGenerator {
       // -stream_loop keeps FFmpeg decoding long after trim has what it needs.
       else args.push('-stream_loop', '-1', '-t', duration, '-i', segment.path);
     }
+    // FFmpeg 7+ setpts drops the stream frame rate; re-assert fps=30 after it or
+    // concat output falls back to 25 fps and silently drops frames.
     const filters = segments.map((segment, index) =>
-      `[${index}:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,fps=30,format=yuv420p,trim=duration=${Number(segment.duration).toFixed(2)},setpts=PTS-STARTPTS[v${index}]`
+      `[${index}:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,fps=30,format=yuv420p,trim=duration=${Number(segment.duration).toFixed(2)},setpts=PTS-STARTPTS,fps=30[v${index}]`
     );
     filters.push(`${segments.map((_, index) => `[v${index}]`).join('')}concat=n=${segments.length}:v=1:a=0[vout]`);
     args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', outputPath);
@@ -930,7 +932,9 @@ class AIVideoGenerator {
     } else {
       zoompan = `zoompan=z='1.06':x='(iw-iw/zoom)*(on/${safeFrames})':y='ih/2-(ih/zoom/2)':d=${safeFrames}:s=${width}x${height}:fps=30`;
     }
-    return `[${inputIndex}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},${zoompan},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[s${inputIndex}]`;
+    // FFmpeg 7+ setpts drops the stream frame rate, which xfade rejects
+    // ("inputs needs to be a constant frame rate"); re-assert fps=30 after it.
+    return `[${inputIndex}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},${zoompan},setpts=PTS-STARTPTS,fps=30,setsar=1,format=yuv420p[s${inputIndex}]`;
   }
 
   async renderSlidesToVideo(stills, totalDuration, videoPath, options = {}) {
